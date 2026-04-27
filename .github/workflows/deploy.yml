@@ -1,0 +1,44 @@
+name: deploy-lab
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Crear fiche .env
+        run: cp .env.example .env
+
+      - name: Validar configuración de Compose
+        run: docker compose config -q
+
+      - name: Levantar servicios base
+        run: docker compose up -d juice-shop dvwa lab-gateway
+
+      - name: Esperar servicios
+        run: |
+          timeout 60 sh -c 'until curl -sf http://127.0.0.1:3000 >/dev/null; do sleep 3; done'
+          timeout 60 sh -c 'until curl -sf http://127.0.0.1:8080 >/dev/null; do sleep 3; done'
+
+      - name: Construir perfil recon
+        run: docker compose --profile recon up -d --build --no-deps pentagi-recon
+
+      - name: Esperar agente PentAGI
+        run: |
+          timeout 120 sh -c 'until curl -sf http://127.0.0.1:8888/health >/dev/null; do sleep 5; done'
+
+      - name: Verificar agente
+        run: curl -sf -w "PentAGI recon: %{http_code}\n" http://127.0.0.1:8888/health
+
+      - name: Detener servicios
+        if: always()
+        run: docker compose --profile recon down

@@ -1,0 +1,153 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama-local
+    restart: unless-stopped
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      TZ: ${TZ:-Europe/Amsterdam}
+    volumes:
+      - ollama_data:/root/.ollama
+      - ./ollama:/opt/ollama
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    networks:
+      - mgmt_net
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 20
+      start_period: 90s
+
+  ollama-init:
+    image: ollama/ollama:latest
+    container_name: ollama-init
+    restart: "no"
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_RECON_MODEL: ${OLLAMA_RECON_MODEL:-pentagi-recon}
+      OLLAMA_FULL_MODEL: ${OLLAMA_FULL_MODEL:-pentagi-full-lab}
+      OLLAMA_RECON_BASE: ${OLLAMA_RECON_BASE:-qwen2.5:7b-instruct}
+      OLLAMA_FULL_BASE: ${OLLAMA_FULL_BASE:-qwen2.5:14b-instruct}
+    volumes:
+      - ollama_data:/root/.ollama
+      - ./ollama:/opt/ollama:ro
+    entrypoint: ["/bin/sh", "/opt/ollama/init-ollama.sh"]
+    networks:
+      - mgmt_net
+
+  juice-shop:
+    image: bkimminich/juice-shop:latest
+    container_name: juice-shop
+    restart: unless-stopped
+    networks:
+      - mgmt_net
+
+  dvwa:
+    image: ghcr.io/digininja/dvwa:latest
+    container_name: dvwa
+    restart: unless-stopped
+    networks:
+      - mgmt_net
+
+  lab-gateway:
+    image: nginx:stable-alpine
+    container_name: lab-gateway
+    restart: unless-stopped
+    depends_on:
+      - juice-shop
+      - dvwa
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:${JUICE_PORT:-3000}:3000"
+      - "127.0.0.1:${DVWA_PORT:-8080}:8080"
+    networks:
+      - mgmt_net
+
+  pentagi-recon:
+    build:
+      context: .
+      dockerfile: Dockerfile.pentagi
+    container_name: pentagi-recon
+    restart: unless-stopped
+    profiles:
+      - recon
+    depends_on:
+      ollama:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
+    environment:
+      TZ: ${TZ:-Europe/Amsterdam}
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_RECON_MODEL:-pentagi-recon}
+      PENTAGI_BIND_HOST: 0.0.0.0
+      PENTAGI_BIND_PORT: 8888
+    volumes:
+      - ./workspace:/workspace
+      - ./reports:/reports
+      - ./logs:/logs
+      - ./prompts:/opt/prompts:ro
+      - ./policies:/opt/policies:ro
+      - ./scripts:/opt/pentagi:ro
+    ports:
+      - "127.0.0.1:${PENTAGI_RECON_PORT:-8888}:8888"
+    networks:
+      - mgmt_net
+    entrypoint: ["/bin/sh", "/opt/pentagi/entrypoint.sh"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8888/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  pentagi-full-lab:
+    build:
+      context: .
+      dockerfile: Dockerfile.pentagi
+    container_name: pentagi-full-lab
+    restart: unless-stopped
+    profiles:
+      - full-lab
+    depends_on:
+      ollama:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
+    environment:
+      TZ: ${TZ:-Europe/Amsterdam}
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_FULL_MODEL:-pentagi-full-lab}
+      PENTAGI_BIND_HOST: 0.0.0.0
+      PENTAGI_BIND_PORT: 8888
+    volumes:
+      - ./workspace:/workspace
+      - ./reports:/reports
+      - ./logs:/logs
+      - ./prompts:/opt/prompts:ro
+      - ./policies:/opt/policies:ro
+      - ./scripts:/opt/pentagi:ro
+    ports:
+      - "127.0.0.1:${PENTAGI_FULL_PORT:-8889}:8888"
+    networks:
+      - mgmt_net
+    entrypoint: ["/bin/sh", "/opt/pentagi/entrypoint.sh"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8888/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  ollama_data:
+
+networks:
+  mgmt_net:
+    driver: bridge

@@ -1,0 +1,29 @@
+FROM kalilinux/kali-rolling
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl wget git jq net-tools iproute2 procps socat \
+    python3 python3-pip python3-venv python3-setuptools python3-wheel \
+    nmap gobuster ffuf nuclei nikto sqlmap httpx-toolkit chromium chromium-driver \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# PentAGI specific: Python for the multi-agent framework
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3-dev \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/pentagi
+
+RUN mkdir -p /opt/pentagi/workspace /opt/pentagi/reports /opt/pentagi/logs
+
+COPY scripts/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+EXPOSE 8888
+
+ENTRYPOINT ["/entrypoint.sh"]
